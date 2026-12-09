@@ -6,6 +6,19 @@
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:4000/api';
 
+/**
+ * Chuyển đổi đường dẫn ảnh (/uploads/...) thành URL đầy đủ nếu cần.
+ * Hỗ trợ Data URL, URL ngoài (http/https), hoặc đường dẫn tĩnh của server.
+ */
+export const getImageUrl = (url) => {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url;
+  }
+  const baseUrl = API_BASE.replace(/\/api\/?$/, '');
+  return `${baseUrl}${url.startsWith('/') ? '' : '/'}${url}`;
+};
+
 // Lấy Authorization header từ token đang lưu
 const getAuthHeader = () => {
   const token = localStorage.getItem('inventory-token');
@@ -103,4 +116,11 @@ export const api = {
 
   createOrder: (orderData) =>
     request('/orders', { method: 'POST', body: JSON.stringify(orderData) }),
+
+  // ── Tải ảnh lên máy chủ ───────────────────────────────────────────────────
+  uploadImage: (base64Data) =>
+    request('/upload', {
+      method: 'POST',
+      body: JSON.stringify({ image: base64Data }),
+    }),
 };

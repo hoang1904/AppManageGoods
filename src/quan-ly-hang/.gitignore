@@ -29,3 +29,6 @@ dist-ssr
 
 # Dữ liệu server - KHÔNG commit dữ liệu thật lên git
 server/data/
+server/uploads/*
+!server/uploads/.gitkeep
+

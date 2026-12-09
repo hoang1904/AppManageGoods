@@ -1,15 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { Modal, Form, Input, InputNumber, Select, Upload, Button, Image, Space, message, Tabs } from 'antd';
-import { UploadOutlined, DeleteOutlined, PictureOutlined, LinkOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import { Modal, Form, Input, InputNumber, Select, Upload, Button, Image, Space, message, Tabs, Spin } from 'antd';
+import { UploadOutlined, DeleteOutlined, PictureOutlined, LinkOutlined, LoadingOutlined } from '@ant-design/icons';
+import { api, getImageUrl } from '../services/api';
 
 const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories = [] }) => {
   const [form] = Form.useForm();
   const [imageUrl, setImageUrl] = useState('');
   const [imageTab, setImageTab] = useState('upload');
+  const [uploadingImage, setUploadingImage] = useState(false);
 
-  // Điền dữ liệu vào form khi modal mở
-  useEffect(() => {
-    if (visible) {
+  const handleAfterOpenChange = (open) => {
+    if (open) {
       if (product) {
         form.setFieldsValue(product);
         setImageUrl(product.imageUrl || '');
@@ -18,7 +19,7 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
         setImageUrl('');
       }
     }
-  }, [product, visible, form]);
+  };
 
   const handleCancel = () => {
     form.resetFields();
@@ -36,7 +37,7 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
     setImageUrl('');
   };
 
-  // Xử lý nén và chuyển đổi file ảnh sang Base64
+  // Xử lý nén ảnh trên client bằng canvas (WebP) và tải lên máy chủ
   const handleFileUpload = (file) => {
     const isImage = file.type.startsWith('image/');
     if (!isImage) {
@@ -44,43 +45,60 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
       return false;
     }
 
-    const isLt3M = file.size / 1024 / 1024 < 3;
-    if (!isLt3M) {
-      message.error('Kích thước ảnh nên nhỏ hơn 3MB!');
+    const isLt10M = file.size / 1024 / 1024 < 10;
+    if (!isLt10M) {
+      message.error('Kích thước ảnh gốc nên nhỏ hơn 10MB!');
       return false;
     }
 
     const reader = new FileReader();
     reader.onload = (e) => {
-      // Dùng canvas resize nhẹ để ảnh luôn sắc nét và lưu trữ tối ưu
-      const img = new window.Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 800;
-        const MAX_HEIGHT = 800;
-        let width = img.width;
-        let height = img.height;
+      const img = document.createElement('img');
+      img.onload = async () => {
+        try {
+          setUploadingImage(true);
+          const canvas = document.createElement('canvas');
+          const MAX_WIDTH = 800;
+          const MAX_HEIGHT = 800;
+          let width = img.width;
+          let height = img.height;
 
-        if (width > height) {
-          if (width > MAX_WIDTH) {
-            height *= MAX_WIDTH / width;
-            width = MAX_WIDTH;
+          if (width > height) {
+            if (width > MAX_WIDTH) {
+              height = Math.round((height * MAX_WIDTH) / width);
+              width = MAX_WIDTH;
+            }
+          } else {
+            if (height > MAX_HEIGHT) {
+              width = Math.round((width * MAX_HEIGHT) / height);
+              height = MAX_HEIGHT;
+            }
           }
-        } else {
-          if (height > MAX_HEIGHT) {
-            width *= MAX_HEIGHT / height;
-            height = MAX_HEIGHT;
+
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+
+          // Thử nén sang WebP, fallback JPEG nếu cần
+          let compressedDataUrl = canvas.toDataURL('image/webp', 0.82);
+          if (!compressedDataUrl.startsWith('data:image/webp')) {
+            compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
           }
+
+          // Tải ảnh đã nén lên server để lưu vào /uploads/ và lấy URL ngắn
+          const result = await api.uploadImage(compressedDataUrl);
+          setImageUrl(result.url);
+          const kbSize = Math.round((result.size || 0) / 1024);
+          message.success(`Ảnh đã được tối ưu và lưu vào máy chủ (~${kbSize} KB)!`);
+        } catch (err) {
+          message.error(err.message || 'Lỗi khi tải ảnh lên máy chủ.');
+        } finally {
+          setUploadingImage(false);
         }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
-
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        setImageUrl(compressedDataUrl);
-        message.success('Đã tải và tối ưu ảnh sản phẩm thành công!');
+      };
+      img.onerror = () => {
+        message.error('Không thể đọc dữ liệu file ảnh này.');
       };
       img.src = e.target.result;
     };
@@ -96,9 +114,10 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
     <Modal
       title={product?.id ? '✏️ Sửa sản phẩm' : '📦 Thêm sản phẩm mới'}
       open={visible}
+      afterOpenChange={handleAfterOpenChange}
       onCancel={handleCancel}
       onOk={form.submit}
-      confirmLoading={loading}
+      confirmLoading={loading || uploadingImage}
       width={640}
       okText={product?.id ? 'Cập nhật' : 'Thêm mới'}
       cancelText="Hủy"
@@ -219,10 +238,16 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
               overflow: 'hidden',
               background: '#fff',
               flexShrink: 0,
+              position: 'relative',
             }}>
-              {imageUrl ? (
+              {uploadingImage ? (
+                <div style={{ textAlign: 'center', padding: 8 }}>
+                  <Spin indicator={<LoadingOutlined style={{ fontSize: 24 }} spin />} />
+                  <div style={{ fontSize: 11, color: '#1677ff', marginTop: 4 }}>Đang lưu...</div>
+                </div>
+              ) : imageUrl ? (
                 <Image
-                  src={imageUrl}
+                  src={getImageUrl(imageUrl)}
                   alt="Ảnh xem trước"
                   width={96}
                   height={96}
@@ -252,10 +277,13 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
                           beforeUpload={handleFileUpload}
                           showUploadList={false}
                           accept="image/*"
+                          disabled={uploadingImage}
                         >
-                          <Button icon={<UploadOutlined />}>Chọn file ảnh từ máy</Button>
+                          <Button icon={<UploadOutlined />} loading={uploadingImage} disabled={uploadingImage}>
+                            {uploadingImage ? 'Đang nén & lưu ảnh...' : 'Chọn file ảnh từ máy'}
+                          </Button>
                         </Upload>
-                        <span style={{ fontSize: 12, color: '#8c8c8c' }}>Hỗ trợ JPG, PNG, WebP (tự tối ưu nén ảnh)</span>
+                        <span style={{ fontSize: 12, color: '#8c8c8c' }}>Hỗ trợ JPG, PNG, WebP (tự động nén WebP & lưu máy chủ)</span>
                       </Space>
                     ),
                   },
@@ -266,7 +294,7 @@ const ProductForm = ({ visible, onCancel, onSubmit, product, loading, categories
                       <Input
                         placeholder="https://example.com/hinh-anh.jpg"
                         value={imageUrl.startsWith('data:') ? '' : imageUrl}
-                        onChange={(e) => setImageUrl(e.target.value)}
+                        onChange={(e) => setImageUrl(e.target.value.trim())}
                         allowClear
                       />
                     ),

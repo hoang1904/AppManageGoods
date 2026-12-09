@@ -28,7 +28,7 @@ import {
   UserOutlined,
   PhoneOutlined,
 } from '@ant-design/icons';
-import { api } from '../services/api';
+import { api, getImageUrl } from '../services/api';
 
 const { Title, Text } = Typography;
 
@@ -227,7 +227,7 @@ export default function OrderManagement({ products = [], onOrderCompleted }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {record.imageUrl ? (
             <img
-              src={record.imageUrl}
+              src={getImageUrl(record.imageUrl)}
               alt=""
               style={{ width: 36, height: 36, objectFit: 'cover', borderRadius: 4, border: '1px solid #f0f0f0', flexShrink: 0 }}
             />

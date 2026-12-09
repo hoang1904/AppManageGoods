@@ -3,11 +3,22 @@ import express from 'express';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { fileURLToPath } from 'url';
 import { connectDB } from './db.js';
 import { Product } from './models/Product.js';
 import { InventoryHistory } from './models/InventoryHistory.js';
 import { User } from './models/User.js';
 import { Order } from './models/Order.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const uploadsDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
 
 const app = express();
 const port = process.env.PORT || 4000;
@@ -37,6 +48,7 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use('/uploads', express.static(uploadsDir, { maxAge: '7d', immutable: true }));
 
 // ─── Rate Limiting cho endpoint login ─────────────────────────────────────
 const loginAttempts = new Map();
@@ -179,6 +191,52 @@ app.post('/api/auth/change-password', authMiddleware, async (req, res) => {
   }
 });
 
+// ─── Tải lên và tối ưu hóa hình ảnh ────────────────────────────────────────
+app.post('/api/upload', authMiddleware, async (req, res) => {
+  try {
+    const { image } = req.body || {};
+    if (!image || typeof image !== 'string') {
+      return res.status(400).json({ message: 'Không có dữ liệu hình ảnh.' });
+    }
+
+    // Nhận Data URL base64: data:image/webp;base64,... hoặc data:image/jpeg;base64,...
+    const matches = image.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    if (!matches) {
+      return res.status(400).json({ message: 'Định dạng ảnh không hợp lệ (yêu cầu Data URL).' });
+    }
+
+    const mimeType = matches[1].toLowerCase();
+    const base64Data = matches[2];
+    const buffer = Buffer.from(base64Data, 'base64');
+
+    // Giới hạn dung lượng tối đa 5MB
+    if (buffer.length > 5 * 1024 * 1024) {
+      return res.status(400).json({ message: 'Kích thước ảnh vượt quá 5MB.' });
+    }
+
+    let ext = 'webp';
+    if (mimeType.includes('png')) ext = 'png';
+    else if (mimeType.includes('jpeg') || mimeType.includes('jpg')) ext = 'jpg';
+    else if (mimeType.includes('webp')) ext = 'webp';
+
+    const filename = `prod_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    const targetPath = path.join(uploadsDir, filename);
+
+    await fs.promises.writeFile(targetPath, buffer);
+
+    const relativeUrl = `/uploads/${filename}`;
+    return res.status(201).json({
+      url: relativeUrl,
+      size: buffer.length,
+      mimeType,
+      message: 'Lưu hình ảnh thành công.',
+    });
+  } catch (err) {
+    console.error('[Upload Error]', err);
+    return res.status(500).json({ message: 'Không thể xử lý hình ảnh.' });
+  }
+});
+
 // ─── Sản phẩm ─────────────────────────────────────────────────────────────
 
 app.get('/api/products', authMiddleware, async (req, res) => {
@@ -213,12 +271,25 @@ app.put('/api/products/:id', authMiddleware, requireAdmin, async (req, res) => {
     delete body.id;
     delete body._id;
 
+    const existing = await Product.findById(id);
+    if (!existing) return res.status(404).json({ message: 'Không tìm thấy sản phẩm.' });
+
+    // Dọn dẹp ảnh cũ nếu thay ảnh mới
+    if (
+      existing.imageUrl &&
+      existing.imageUrl.startsWith('/uploads/') &&
+      body.imageUrl &&
+      body.imageUrl !== existing.imageUrl
+    ) {
+      const oldFileName = path.basename(existing.imageUrl);
+      fs.promises.unlink(path.join(uploadsDir, oldFileName)).catch(() => {});
+    }
+
     const updated = await Product.findByIdAndUpdate(id, body, {
       new: true,
       runValidators: true,
     });
 
-    if (!updated) return res.status(404).json({ message: 'Không tìm thấy sản phẩm.' });
     return res.json(updated);
   } catch (err) {
     if (err.code === 11000) return res.status(400).json({ message: 'Mã sản phẩm đã tồn tại.' });
@@ -234,6 +305,13 @@ app.delete('/api/products/:id', authMiddleware, requireAdmin, async (req, res) =
   try {
     const deleted = await Product.findByIdAndDelete(req.params.id);
     if (!deleted) return res.status(404).json({ message: 'Không tìm thấy sản phẩm.' });
+
+    // Dọn dẹp ảnh khi xóa sản phẩm
+    if (deleted.imageUrl && deleted.imageUrl.startsWith('/uploads/')) {
+      const oldFileName = path.basename(deleted.imageUrl);
+      fs.promises.unlink(path.join(uploadsDir, oldFileName)).catch(() => {});
+    }
+
     return res.status(204).send();
   } catch {
     return res.status(500).json({ message: 'Không thể xóa sản phẩm.' });

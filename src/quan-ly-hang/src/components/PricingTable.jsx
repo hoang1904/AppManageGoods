@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Input, Space, Table, Tag, Image } from 'antd';
 import { EditOutlined, SearchOutlined, PictureOutlined } from '@ant-design/icons';
+import { getImageUrl } from '../services/api';
 
 const formatVnd = (amount) => Number(amount || 0).toLocaleString('vi-VN', {
   style: 'currency',
@@ -25,7 +26,7 @@ const PricingTable = ({ products, onEdit }) => {
       render: (url) => (
         url ? (
           <Image
-            src={url}
+            src={getImageUrl(url)}
             alt="Ảnh SP"
             width={40}
             height={40}

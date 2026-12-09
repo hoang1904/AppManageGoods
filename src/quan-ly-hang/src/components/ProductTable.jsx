@@ -2,6 +2,7 @@ import React from 'react';
 import { Table, Space, Button, Popconfirm, Input, Select, Tag, Image } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined, UploadOutlined, DownloadOutlined, PictureOutlined } from '@ant-design/icons';
 import { getProductStatus } from '../data/inventoryUtils';
+import { getImageUrl } from '../services/api';
 
 const ProductTable = ({ products, onEdit, onDelete, onAddNew, onExport, onImport, loading, canManage = false }) => {
   const [searchText, setSearchText] = React.useState('');
@@ -42,7 +43,7 @@ const ProductTable = ({ products, onEdit, onDelete, onAddNew, onExport, onImport
       render: (url) => (
         url ? (
           <Image
-            src={url}
+            src={getImageUrl(url)}
             alt="Ảnh SP"
             width={42}
             height={42}
